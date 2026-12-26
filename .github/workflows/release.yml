@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Sources/**'
+      - 'Package*.swift'
+      - 'Package.resolved'
+      - 'Info.plist'
+      - 'Makefile'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      APP: build/JustUTC.app
+      VERSION: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test and build a universal app
+        run: |
+          swift test
+          make
+          swift build -c release --arch x86_64
+          intel=$(swift build -c release --arch x86_64 --show-bin-path)
+          executable="$APP/Contents/MacOS/JustUTC"
+          lipo -create "$executable" "$intel/JustUTC" -output build/JustUTC
+          mv build/JustUTC "$executable"
+          lipo "$executable" -verify_arch arm64
+          lipo "$executable" -verify_arch x86_64
+          plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+          plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$APP/Contents/Info.plist"
+
+      - name: Sign with Developer ID
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+        run: |
+          : "${CERTIFICATE:?Missing DEVELOPER_ID_P12_BASE64}" "${CERTIFICATE_PASSWORD:?Missing DEVELOPER_ID_PASSWORD}"
+          umask 077
+          p12="$RUNNER_TEMP/JustUTC.p12"
+          keychain="$RUNNER_TEMP/JustUTC.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          trap 'rm -f "$p12"; security delete-keychain "$keychain"' EXIT
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$CERTIFICATE" | base64 -D > "$p12"
+          security import "$p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application:/ {print $2}')
+          if [[ ! "$identity" =~ ^[[:xdigit:]]{40}$ ]]; then
+            echo "::error::Expected one valid Developer ID Application certificate with its private key."
+            exit 1
+          fi
+          codesign --force --keychain "$keychain" --sign "$identity" --options runtime --timestamp "$APP"
+          codesign --verify --strict --all-architectures "$APP"
+
+      - name: Notarize and staple Apple's ticket
+        env:
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          : "${ASC_PRIVATE_KEY:?Missing ASC_PRIVATE_KEY}" "${ASC_KEY_ID:?Missing ASC_KEY_ID}" "${ASC_ISSUER_ID:?Missing ASC_ISSUER_ID}"
+          umask 077
+          key="$RUNNER_TEMP/JustUTC.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$key"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$RUNNER_TEMP/submission.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/submission.zip" \
+            --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+            --wait --timeout 30m --output-format json > "$RUNNER_TEMP/notary.json"
+          status=$(plutil -extract status raw -o - "$RUNNER_TEMP/notary.json")
+          if [[ "$status" != Accepted ]]; then
+            echo "::error::Apple notarization status: $status"
+            exit 1
+          fi
+          xcrun stapler staple "$APP"
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute "$APP"
+
+      - name: Publish the notarized ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          existing=$(git ls-remote --refs origin "refs/tags/v$VERSION")
+          if [[ -n "$existing" ]]; then
+            echo "::error::Tag v$VERSION already exists. Refusing to publish over it."
+            exit 1
+          fi
+          archive="JustUTC-$VERSION.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$archive"
+          gh release create "v$VERSION" "$archive" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "JustUTC $VERSION" --generate-notes
