@@ -6,8 +6,12 @@ is no Dock icon or settings window. Click the clock to quit.
 
 ## Build and run
 
-Requires macOS 13 or later and a Swift 6 toolchain (Xcode 16 or later).
-From the repository root:
+JustUTC runs on macOS 13 or later. Building it requires Swift 6. Xcode 16.0
+requires at least macOS 14.5; check [Apple's system requirements](https://developer.apple.com/xcode/system-requirements)
+for later Xcode versions.
+
+If JustUTC is running, click the clock and choose **Quit JustUTC** before
+rebuilding or replacing the app. To build and open it from the repository root:
 
 ```sh
 make
