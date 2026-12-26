@@ -16,6 +16,7 @@ final class JustUTC: NSObject, NSApplicationDelegate {
     private var timer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        item.autosaveName = "JustUTC"
         item.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
 
         let menu = NSMenu()
