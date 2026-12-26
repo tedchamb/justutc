@@ -4,6 +4,10 @@ JustUTC shows the time in the macOS menu bar as **19:05 UTC**. It uses a
 24-hour clock regardless of your Mac's time zone or 12-hour setting. There
 is no Dock icon or settings window. Click the clock to quit.
 
+To keep the clock near the right edge, hold Command and drag the time
+along the menu bar. macOS remembers your placement across launches, but
+can still hide items when space is tight.
+
 ## Build and run
 
 JustUTC runs on macOS 13 or later. Building it requires Swift 6. Xcode 16.0
