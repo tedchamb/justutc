@@ -42,7 +42,8 @@ jobs:
           executable="$APP/Contents/MacOS/JustUTC"
           lipo -create "$executable" "$intel/JustUTC" -output build/JustUTC
           mv build/JustUTC "$executable"
-          lipo "$executable" -verify_arch arm64 x86_64
+          lipo "$executable" -verify_arch arm64
+          lipo "$executable" -verify_arch x86_64
           plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
           plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$APP/Contents/Info.plist"
 
@@ -81,7 +82,7 @@ jobs:
           key="$RUNNER_TEMP/JustUTC.p8"
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$ASC_PRIVATE_KEY" > "$key"
-          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/submission.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$RUNNER_TEMP/submission.zip"
           xcrun notarytool submit "$RUNNER_TEMP/submission.zip" \
             --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
             --wait --timeout 30m --output-format json > "$RUNNER_TEMP/notary.json"
@@ -104,6 +105,6 @@ jobs:
             exit 1
           fi
           archive="JustUTC-$VERSION.zip"
-          ditto -c -k --keepParent "$APP" "$archive"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$archive"
           gh release create "v$VERSION" "$archive" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "JustUTC $VERSION" --generate-notes
